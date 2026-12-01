@@ -1,0 +1,2 @@
+import {test} from "node:test";import assert from "node:assert/strict";import {searchText,normalizeSearch} from "../src/navigation.mjs";
+test("pesquisa normaliza acentos, caixa e espaços",()=>{assert.equal(normalizeSearch("  ACENTUAÇÃO\n Gráfica "),"acentuacao grafica");assert.ok(searchText("A exceção é importante","EXCECAO"));assert.equal(searchText("Orto","sem resultado"),null);assert.equal(searchText("texto"," "),null);});

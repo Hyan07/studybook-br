@@ -1,9 +1,9 @@
 {
   "id": "studybook-br",
   "name": "StudyBook BR",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "minAppVersion": "1.7.0",
-  "description": "Cadernos PDF com escrita à mão e organização de páginas.",
+  "description": "Cadernos PDF e notas manuscritas em português, com pesquisa e OCR local.",
   "author": "Hyan07",
   "authorUrl": "https://github.com/Hyan07",
   "isDesktopOnly": false

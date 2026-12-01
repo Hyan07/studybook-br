@@ -22,10 +22,14 @@ jobs:
           mkdir -p studybook-br
           cp main.js manifest.json styles.css LICENSE studybook-br/
           cp README.md TESTES.md studybook-br/
+          cp -r ocr studybook-br/
+          (cd studybook-br && zip -qr ../studybook-br.zip .)
       - uses: actions/upload-artifact@v4
         with:
           name: studybook-br
-          path: studybook-br/
+          path: |
+            studybook-br/
+            studybook-br.zip
           if-no-files-found: error
   release:
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
@@ -48,4 +52,4 @@ jobs:
             echo "Versão já existente; incremente manifest.json para publicar outra."
             exit 0
           fi
-          gh release create "$version" --target "$GITHUB_SHA" --title "StudyBook BR $version (experimental)" --prerelease --notes "Compilação com testes automatizados. Teste em cofre de backup antes do uso diário; validação com caneta e Android pendente." studybook-br/main.js studybook-br/manifest.json studybook-br/styles.css studybook-br/LICENSE
+          gh release create "$version" --target "$GITHUB_SHA" --title "StudyBook BR $version (experimental)" --prerelease --notes "Compilação com testes automatizados. Teste em cofre de backup antes do uso diário; validação com caneta e Android pendente." studybook-br/studybook-br/main.js studybook-br/studybook-br/manifest.json studybook-br/studybook-br/styles.css studybook-br/studybook-br/LICENSE studybook-br/studybook-br.zip

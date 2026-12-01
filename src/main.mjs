@@ -1,7 +1,10 @@
 import { Plugin, ItemView, Modal, FuzzySuggestModal, Notice, TFile, TFolder, normalizePath, MarkdownView } from "obsidian";
 import * as pdfjs from "pdfjs-dist/legacy/build/pdf.mjs";
 import workerSource from "studybook-worker";
-import { PDFDocument, buf, sameBytes, addInk, eraseInk, findInk, moveInk, addPaper, appendPDF, reorderPage, addTextNote, pressureWidth } from "./pdf.mjs";
+import { PageGallery, searchText } from "./navigation.mjs";
+import { registerMarkdownInk } from "./markdown-ink.mjs";
+import { recognizeCanvas, inkCanvas } from "./ocr.mjs";
+import { PDFDocument, buf, sameBytes, addInk, eraseInk, findInk, moveInk, addPaper, appendPDF, reorderPage, addTextNote, pressureWidth, listInk } from "./pdf.mjs";
 
 const VIEW="studybook-br-editor";
 const HISTORY_MAX=64*1024*1024;
@@ -110,7 +113,7 @@ class StudyView extends ItemView{
   constructor(leaf,plugin){
     super(leaf);this.plugin=plugin;this.page=0;this.zoom=1;this.fit=true;
     this.tool="pen";this.color="#2255cc";this.width=2.5;this.markerWidth=14;this.finger=false;
-    this.pending=[];this.active=null;this.undoStack=[];this.redoStack=[];this.busy=false;this.closed=false;
+    this.continuous=false;this.showThumbs=false;this.lastPen=0;this.pending=[];this.active=null;this.undoStack=[];this.redoStack=[];this.busy=false;this.closed=false;
   }
   getViewType(){return VIEW;}
   getDisplayText(){return this.file?.basename||"StudyBook BR";}
@@ -190,7 +193,19 @@ class StudyView extends ItemView{
     button(nav,"Ajustar",async()=>{await this.flush();this.fit=true;this.zoom=1;await this.render();});
     button(nav,"＋",()=>this.changeZoom(1.25),"Aumentar zoom");
     this.zoomLabel=nav.createSpan();
-    this.scroll=this.root.createDiv({cls:"sb-scroll"});
+    const extra=this.root.createDiv({cls:"sb-toolbar sb-navigation"});
+    button(extra,"Miniaturas",()=>this.toggleThumbs());
+    button(extra,"Rolagem contínua",()=>this.toggleContinuous());
+    button(extra,"Pesquisar",()=>this.searchPDF());
+    button(extra,"OCR página",()=>this.ocrPage(false));
+    button(extra,"Converter escrita",()=>this.ocrPage(true));
+    button(extra,"Tela cheia",()=>this.toggleFocus());
+    this.body=this.root.createDiv({cls:"sb-body"});
+    this.thumbs=this.body.createDiv({cls:"sb-thumbnails"});this.thumbs.hidden=true;
+    this.scroll=this.body.createDiv({cls:"sb-scroll"});
+    this.galleryHost=this.scroll.createDiv({cls:"sb-continuous"});this.galleryHost.hidden=true;
+    this.gallery=new PageGallery(this.galleryHost,this.scroll,i=>this.execute(()=>this.navigate(i)),"continuous");
+    this.thumbnailGallery=new PageGallery(this.thumbs,this.thumbs,i=>this.execute(()=>this.navigate(i)),"thumb");
     this.sheet=this.scroll.createDiv({cls:"sb-sheet"});
     this.canvas=this.sheet.createEl("canvas",{cls:"sb-page"});
     this.overlay=this.sheet.createEl("canvas",{cls:"sb-overlay"});
@@ -201,6 +216,8 @@ class StudyView extends ItemView{
     this.overlay.addEventListener("lostpointercapture",e=>this.pointerEnd(e,true));
     this.overlay.addEventListener("contextmenu",e=>e.preventDefault());
     this.updateTools();
+    this.registerDomEvent(this.root.ownerDocument,"keydown",e=>{if(e.key==="Escape"&&this.focusMode){e.preventDefault();this.toggleFocus();}});
+    this.registerDomEvent(this.scroll,"touchstart",e=>{if(this.active?.pointerType==="pen"||Date.now()-this.lastPen<400)e.preventDefault();},{passive:false});
   }
   updateTools(){
     for(const [key,b] of Object.entries(this.toolButtons)){b.classList.toggle("sb-active",key===this.tool);b.setAttribute("aria-pressed",String(key===this.tool));}
@@ -229,6 +246,8 @@ class StudyView extends ItemView{
     await this.openRender();await this.render();this.status.setText("PDF carregado");
   }
   async disposeRender(){
+    if(this.sheet&&this.scroll)this.scroll.append(this.sheet);
+    this.gallery?.clear();this.thumbnailGallery?.clear();
     if(this.renderTask){try{this.renderTask.cancel();await this.renderTask.promise;}catch{}this.renderTask=null;}
     if(this.pdf){try{await this.pdf.destroy();}catch{}this.pdf=null;}
   }
@@ -259,6 +278,7 @@ class StudyView extends ItemView{
     this.pageLabel.setText("Página "+(this.page+1)+" / "+this.pdf.numPages);
     this.zoomLabel.setText(Math.round(v.scale*100)+"%");
     this.redraw();
+    this.updateGallery();
     this.app.workspace.requestSaveLayout?.();
   }
   point(e){
@@ -269,13 +289,14 @@ class StudyView extends ItemView{
     return {x:px,y:py,p:e.pointerType==="pen"&&e.pressure>0?e.pressure:.565};
   }
   pointerDown(e){
-    if(!this.viewport||!this.base||this.busy||this.closed||this.active||this.tool==="pan"||e.pointerType==="touch"&&!this.finger)return;
+    if(!this.viewport||!this.base||this.busy||this.closed||this.active||this.tool==="pan"||e.pointerType==="touch"&&(!this.finger||Date.now()-this.lastPen<800))return;
+    if(e.pointerType==="pen")this.lastPen=Date.now();
     if(e.pointerType==="mouse"&&e.button!==0)return;
     e.preventDefault();clearTimeout(this.timer);
     let tool=this.tool;
     if(e.pointerType==="pen"&&(e.button===5||(e.buttons&32)))tool="eraser";
     const p=this.point(e);
-    this.active={id:e.pointerId,tool,points:[p],color:tool==="marker"&&this.color==="#2255cc"?"#f4d03f":this.color,width:tool==="marker"?this.markerWidth:this.width,highlight:tool==="marker"};
+    this.active={id:e.pointerId,pointerType:e.pointerType,tool,points:[p],color:tool==="marker"&&this.color==="#2255cc"?"#f4d03f":this.color,width:tool==="marker"?this.markerWidth:this.width,highlight:tool==="marker"};
     this.overlay.setPointerCapture(e.pointerId);this.redraw();
   }
   pointerMove(e){
@@ -296,6 +317,7 @@ class StudyView extends ItemView{
   }
   pointerEnd(e,cancel){
     const a=this.active;if(!a||a.id!==e.pointerId)return;
+    if(a.pointerType==="pen")this.lastPen=Date.now();
     if(!cancel&&e.type==="pointerup")a.points.push(this.point(e));
     this.active=null;
     if(this.overlay.hasPointerCapture(e.pointerId))this.overlay.releasePointerCapture(e.pointerId);
@@ -404,10 +426,104 @@ class StudyView extends ItemView{
     await this.openRender();await this.render();this.status.setText("Alteração refeita");
   }
   async navigate(index){
-    if(!this.pdf)return;await this.flush();this.page=Math.max(0,Math.min(this.pdf.numPages-1,index));await this.render();this.scroll.scrollTop=0;
+    if(!this.pdf)return;await this.flush();this.page=Math.max(0,Math.min(this.pdf.numPages-1,index));await this.render();if(this.continuous)this.sheet.scrollIntoView({block:"start"});else this.scroll.scrollTop=0;this.thumbnailGallery?.reveal(this.page);
   }
   async changeZoom(factor){
-    if(!this.viewport)return;await this.flush();this.zoom=Math.max(.15,Math.min(4,this.viewport.scale*factor));this.fit=false;await this.render();
+    if(!this.viewport)return;await this.flush();this.zoom=Math.max(.15,Math.min(4,this.viewport.scale*factor));this.fit=false;await this.render();if(this.continuous)this.sheet.scrollIntoView({block:"start"});
+  }
+  updateGallery(){
+    if(!this.pdf||!this.gallery)return;
+    const width=Math.max(180,this.scroll.clientWidth-28);
+    if(this.continuous){
+      this.galleryHost.hidden=false;
+      if(this.gallery.pdf!==this.pdf||this.gallery.width!==width||this.gallery.zoom!==this.zoom||this.gallery.fit!==this.fit){
+        this.scroll.append(this.sheet);
+        this.gallery.build(this.pdf,this.page,width,this.zoom,this.fit);
+      }
+      // Only one full-resolution editable canvas. Other pages render lazily.
+      for(const e of this.gallery.entries)e.button.hidden=e.index===this.page;
+      this.gallery.setActive(this.page);
+      this.gallery.entries[this.page]?.button.after(this.sheet);
+    }else{
+      this.scroll.append(this.sheet);this.galleryHost.hidden=true;
+      if(this.gallery.pdf)this.gallery.clear();
+    }
+    this.thumbs.hidden=!this.showThumbs;
+    if(this.showThumbs){
+      if(this.thumbnailGallery.pdf!==this.pdf)this.thumbnailGallery.build(this.pdf,this.page,112,1,true);
+      this.thumbnailGallery.setActive(this.page);
+    }else if(this.thumbnailGallery.pdf)this.thumbnailGallery.clear();
+  }
+  async toggleThumbs(){
+    if(!this.pdf)return;await this.flush();this.showThumbs=!this.showThumbs;await this.render();
+    if(this.continuous)this.sheet.scrollIntoView({block:"start"});
+  }
+  async toggleContinuous(){
+    if(!this.pdf)return;await this.flush();this.continuous=!this.continuous;await this.render();
+    if(this.continuous)this.sheet.scrollIntoView({block:"start"});else this.scroll.scrollTop=0;
+  }
+  async toggleFocus(){
+    this.focusMode=!this.focusMode;this.root.classList.toggle("sb-focus",this.focusMode);
+    if(this.pdf&&!this.active){await this.flush();await this.render();if(this.continuous)this.sheet.scrollIntoView({block:"start"});}
+  }
+  async searchPDF(){
+    if(!this.pdf)return;
+    await this.flush();
+    const query=await ask(this.app,"Pesquisar texto no PDF","");
+    if(!query)return;
+    const matches=[];
+    for(let i=0;i<this.pdf.numPages;i++){
+      this.status.setText("Pesquisando "+(i+1)+"/"+this.pdf.numPages);
+      const p=await this.pdf.getPage(i+1),content=await p.getTextContent();
+      const snippet=searchText(content.items.map(t=>t.str||"").join(" "),query);
+      if(snippet!==null)matches.push({i,snippet});
+    }
+    this.status.setText(matches.length+" página(s) encontrada(s)");
+    const index=await new Promise(resolve=>{
+      class Results extends Modal{
+        onOpen(){
+          this.contentEl.createEl("h2",{text:"Resultados: "+query});
+          this.contentEl.createEl("p",{text:matches.length?matches.length+" página(s) com ocorrência.":"Nenhuma ocorrência no texto pesquisável. PDFs digitalizados podem precisar de OCR."});
+          const list=this.contentEl.createDiv({cls:"sb-pdf-list"});
+          for(const m of matches){
+            const b=list.createEl("button",{cls:"sb-result",text:"Página "+(m.i+1)+" — "+m.snippet});
+            b.addEventListener("click",()=>{this.result=m.i;this.close();});
+          }
+          this.contentEl.createEl("button",{text:"Fechar"}).addEventListener("click",()=>this.close());
+        }
+        onClose(){this.contentEl.empty();resolve(this.result??null);}
+      }new Results(this.app).open();
+    });
+    if(index!==null)await this.navigate(index);
+  }
+  async ocrPage(onlyInk){
+    if(!this.pdf)return;await this.flush();
+    this.status.setText("Preparando OCR local…");
+    let canvas;
+    if(onlyInk){
+      const doc=await PDFDocument.load(this.base,{updateMetadata:false});
+      const p=await this.pdf.getPage(this.page+1),v=p.getViewport({scale:1.8});
+      const strokes=listInk(doc.getPage(this.page)).filter(s=>!s.highlight).flatMap(s=>s.strokes.map(points=>({
+        ...s,width:s.width*v.scale,points:points.map(pt=>{const [x,y]=v.convertToViewportPoint(pt.x,pt.y);return {x,y};})
+      })));
+      if(!strokes.length){this.status.setText("Nenhum traço de escrita nesta página.");return;}
+      canvas=inkCanvas(strokes,v.width,v.height);
+    }else{
+      const p=await this.pdf.getPage(this.page+1),initial=p.getViewport({scale:1});
+      const v=p.getViewport({scale:Math.min(2.5,1800/initial.width,2400/initial.height)});
+      canvas=document.createElement("canvas");canvas.width=Math.ceil(v.width);canvas.height=Math.ceil(v.height);
+      await p.render({canvasContext:canvas.getContext("2d",{alpha:false}),viewport:v,background:"white"}).promise;
+    }
+    const result=await recognizeCanvas(this.app,canvas,n=>this.status.setText("OCR local "+n+"%"));
+    const text=await ask(this.app,onlyInk?"Revisar transcrição manuscrita (experimental)":"Revisar texto reconhecido",result,true);
+    if(text){
+      if(onlyInk){
+        if(await confirmAction(this.app,"Inserir transcrição no PDF?","O texto será inserido como anotação editável no topo da página, sem apagar a tinta original. Cancele para copiar o texto.")){
+          await this.edit(async doc=>{const page=doc.getPage(this.page);await addTextNote(doc,page,{x:25,y:page.getHeight()-25,text,color:"#111111",size:12});return true;});
+        }else{await navigator.clipboard.writeText(text);say("Transcrição copiada.");}
+      }else{await navigator.clipboard.writeText(text);say("Texto reconhecido copiado.");}
+    }
+    this.status.setText("OCR concluído; revise a transcrição.");
   }
   async importVault(){
     if(!this.base)return;await this.flush();
@@ -483,6 +599,7 @@ export default class StudyBook extends Plugin{
     this.workerURL=URL.createObjectURL(new Blob([workerSource],{type:"text/javascript"}));
     pdfjs.GlobalWorkerOptions.workerSrc=this.workerURL;
     this.registerView(VIEW,leaf=>new StudyView(leaf,this));
+    registerMarkdownInk(this);
     this.addRibbonIcon("book-open","StudyBook BR: abrir PDF",()=>this.choose());
     this.addCommand({id:"open-pdf",name:"Abrir PDF para escrever",callback:()=>this.choose()});
     this.addCommand({id:"open-active-pdf",name:"Editar PDF ativo",checkCallback:checking=>{

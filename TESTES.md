@@ -14,3 +14,12 @@ Use um cofre de teste com duas apostilas não criptografadas e sem formulários.
 - [ ] Testar PDF grande, sem rede, e reinstalação no Android. Registrar versão do Obsidian e modelo da caneta.
 
 Não use dados de estudo sem backup antes de completar os testes pertinentes.
+
+## 0.2
+- [ ] Conferir miniaturas e rolagem contínua em PDF de 100+ páginas; selecionar uma página e escrever, voltar para outra, verificar persistência.
+- [ ] Buscar "acentuacao" em PDF com "acentuação", abrir o resultado. Validar PDF digitalizado sem camada de texto.
+- [ ] Abrir modo tela cheia e sair pelo botão/Escape.
+- [ ] Desenhar em bloco Markdown, reabrir, apagar, desfazer e editar transcrição; sincronizar Markdown e verificar em outro dispositivo.
+- [ ] Testar conflito do bloco Markdown com duas sessões; recuperar cópia sem sobrescrever.
+- [ ] Instalar ZIP com pasta ocr, desconectar rede e reconhecer página impressa; testar tinta isolada, revisar transcrição e verificar que a tinta não foi alterada.
+- [ ] Testar rejeição de toque com caneta e modo dedo em notebook, tablet e celular.
