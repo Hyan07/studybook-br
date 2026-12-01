@@ -1,0 +1,51 @@
+name: Compilar e testar StudyBook BR
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: npm install --no-audit --no-fund
+      - run: npm run check
+      - run: node --check main.js
+      - name: Preparar pacote
+        run: |
+          mkdir -p studybook-br
+          cp main.js manifest.json styles.css LICENSE studybook-br/
+          cp README.md TESTES.md studybook-br/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: studybook-br
+          path: studybook-br/
+          if-no-files-found: error
+  release:
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: studybook-br
+          path: studybook-br
+      - name: Publicar versão experimental se ainda não existir
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(node -p "require('./manifest.json').version")
+          if gh release view "$version" >/dev/null 2>&1; then
+            echo "Versão já existente; incremente manifest.json para publicar outra."
+            exit 0
+          fi
+          gh release create "$version" --target "$GITHUB_SHA" --title "StudyBook BR $version (experimental)" --prerelease --notes "Compilação com testes automatizados. Teste em cofre de backup antes do uso diário; validação com caneta e Android pendente." studybook-br/main.js studybook-br/manifest.json studybook-br/styles.css studybook-br/LICENSE
