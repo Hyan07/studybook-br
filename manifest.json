@@ -1,0 +1,10 @@
+{
+  "id": "studybook-br",
+  "name": "StudyBook BR",
+  "version": "0.1.0",
+  "minAppVersion": "1.7.0",
+  "description": "Cadernos PDF com escrita à mão e organização de páginas.",
+  "author": "Hyan07",
+  "authorUrl": "https://github.com/Hyan07",
+  "isDesktopOnly": false
+}
